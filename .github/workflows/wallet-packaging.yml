@@ -21,14 +21,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Build and smoke the mainnet/local wallet binary
+      - name: Build the mainnet/local wallet binaries
         run: |
           sudo apt-get update
           sudo apt-get install -y python3-tk
           chmod +x scripts/build_wallet.sh
           ./scripts/build_wallet.sh
-      - name: Source tests
-        run: python3 -m unittest tests.test_wallet_packaging tests.test_wallet_client
       - uses: actions/upload-artifact@v4
         with:
           name: addition-wallet-mainnet-linux

@@ -18,10 +18,13 @@
 #include "addition/token_engine.hpp"
 #include "addition/wallet_keys.hpp"
 
+#include <cctype>
+#include <charconv>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <system_error>
 
 #ifdef _WIN32
 #include <stdlib.h>
@@ -61,9 +64,105 @@ bool expect_eq(const std::string& got, const std::string& want, const char* labe
     return true;
 }
 
+// Field must be its own whitespace-delimited token, and the value must be the
+// entire integer (so bench_verify_ok=20 is 20, not 2, and a prefixed name misses).
+bool parse_exact_uint_field(const std::string& text, const std::string& key, unsigned long long& value) {
+    const std::string prefix = key + "=";
+    std::size_t i = 0;
+    while (i < text.size()) {
+        while (i < text.size() && std::isspace(static_cast<unsigned char>(text[i]))) {
+            ++i;
+        }
+        if (i >= text.size()) {
+            break;
+        }
+        const std::size_t begin = i;
+        while (i < text.size() && !std::isspace(static_cast<unsigned char>(text[i]))) {
+            ++i;
+        }
+        if (text.compare(begin, prefix.size(), prefix) != 0 || (i - begin) <= prefix.size()) {
+            continue;
+        }
+        const char* first = text.data() + begin + prefix.size();
+        const char* last = text.data() + i;
+        unsigned long long parsed = 0;
+        const auto parsed_result = std::from_chars(first, last, parsed);
+        if (parsed_result.ec != std::errc{} || parsed_result.ptr != last) {
+            return false;
+        }
+        value = parsed;
+        return true;
+    }
+    return false;
+}
+
+bool expect_exact_uint_field(const std::string& text,
+                             const std::string& key,
+                             unsigned long long want,
+                             const char* label) {
+    unsigned long long got = 0;
+    if (!parse_exact_uint_field(text, key, got) || got != want) {
+        std::cerr << "test failed: " << label << " field " << key << " want " << want;
+        if (parse_exact_uint_field(text, key, got)) {
+            std::cerr << " got " << got;
+        } else {
+            std::cerr << " (missing or not an integer)";
+        }
+        std::cerr << " in [" << text << "]\n";
+        return false;
+    }
+    return true;
+}
+
+bool reject_loose_bench_verify_ok(const std::string& text, const char* label) {
+    if (text.find("bench_verify_ok=2") == std::string::npos) {
+        std::cerr << "test failed: " << label << " fixture is not a loose substring match\n";
+        return false;
+    }
+    unsigned long long got = 0;
+    if (parse_exact_uint_field(text, "bench_verify_ok", got) && got == 2ULL) {
+        std::cerr << "test failed: " << label << " accepted as bench_verify_ok=2 in [" << text << "]\n";
+        return false;
+    }
+    return true;
+}
+
+bool test_bench_verify_ok_field_parsing() {
+    unsigned long long got = 0;
+    if (!parse_exact_uint_field("bench_verify_ok=20", "bench_verify_ok", got) || got != 20ULL ||
+        !parse_exact_uint_field("bench_verify_ok=21", "bench_verify_ok", got) || got != 21ULL) {
+        std::cerr << "test failed: multi-digit bench_verify_ok must parse as the full integer\n";
+        return false;
+    }
+    if (parse_exact_uint_field("xbench_verify_ok=2", "bench_verify_ok", got) ||
+        parse_exact_uint_field("prefix_bench_verify_ok=2", "bench_verify_ok", got) ||
+        parse_exact_uint_field("bench_verify_ok=2extra", "bench_verify_ok", got) ||
+        parse_exact_uint_field("bench_verify_ok=", "bench_verify_ok", got)) {
+        std::cerr << "test failed: prefixed or non-integer bench_verify_ok must not parse\n";
+        return false;
+    }
+    if (!reject_loose_bench_verify_ok("bench_verify_ok=20", "reject 20") ||
+        !reject_loose_bench_verify_ok("bench_verify_ok=21", "reject 21") ||
+        !reject_loose_bench_verify_ok("xbench_verify_ok=2", "reject prefixed name") ||
+        !reject_loose_bench_verify_ok("prefix_bench_verify_ok=2", "reject prefix_ field") ||
+        !reject_loose_bench_verify_ok("bench_submitted=0 bench_verify_ok=20 bench_mined_txs=0", "reject 20 among fields")) {
+        return false;
+    }
+    if (!expect_exact_uint_field("bench_verify_ok=2", "bench_verify_ok", 2, "exact 2") ||
+        !expect_exact_uint_field("bench_submitted=0 bench_verify_ok=2 bench_mined_txs=0", "bench_verify_ok", 2, "exact 2 among fields") ||
+        !expect_exact_uint_field("bench_verify_samples=20 bench_verify_ok=2 bench_verify_ms=21", "bench_verify_ok", 2, "exact 2 beside similar fields") ||
+        !expect_exact_uint_field("xbench_verify_ok=21 bench_verify_ok=2", "bench_verify_ok", 2, "exact 2 ignores prefixed name")) {
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 int main() {
+    if (!test_bench_verify_ok_field_parsing()) {
+        return 1;
+    }
     set_master_key();
 
     addition::ChainConfig easy = addition::testnet_chain_config();
@@ -345,7 +444,7 @@ int main() {
     }
     const auto bench = rpc.handle_command("benchmark_objective 1 2");
     if (!expect_contains(bench, "bench_submitted=0", "bench submitted") ||
-        !expect_contains(bench, "bench_verify_ok=2", "bench verify") ||
+        !expect_exact_uint_field(bench, "bench_verify_ok", 2, "bench verify") ||
         !expect_contains(bench, "bench_mined_txs=0", "bench mined txs") ||
         !expect_contains(bench, "privacy_claim=opening_not_zk", "bench claim") ||
         !expect_contains(bench, "research_goal_is_not_a_measurement=true", "bench goal label")) {

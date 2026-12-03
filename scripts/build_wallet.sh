@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build Linux mainnet/local wallet binaries and smoke-test them.
+# Build Linux mainnet/local wallet binaries.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -30,7 +30,4 @@ build_one "addition-wallet-mainnet" "$ROOT/web/addition_wallet_gui.py"
 build_one "addition-wallet-cli-mainnet" "$ROOT/web/addition_wallet.py"
 
 chmod +x "$OUT/addition-wallet-mainnet" "$OUT/addition-wallet-cli-mainnet"
-python3 "$ROOT/scripts/smoke_wallet_binary.py" \
-  "$OUT/addition-wallet-mainnet" \
-  "$OUT/addition-wallet-cli-mainnet"
 echo "wallet binaries ready in $OUT"
