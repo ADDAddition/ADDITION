@@ -126,7 +126,7 @@ Compile path is **Linux only** (Ubuntu on the EliteDesk). `chmod`, `sudo`, `apt`
 
 Cashiers and Windows users skip this section and use [https://additionblockchain.com/download/](https://additionblockchain.com/download/).
 
-CMake 3.20+, `g++` on Ubuntu, OpenSSL (`libssl-dev`), and [liboqs](https://github.com/open-quantum-safe/liboqs).
+CMake 3.20+, `g++` on Ubuntu, OpenSSL (`libssl-dev`), [liboqs](https://github.com/open-quantum-safe/liboqs), Rust, and the RISC Zero guest toolchain. The default build compiles `zk/shielded_stark` (risc0-zkvm 3.0.6). `risc0-build` stops unless that guest toolchain is installed.
 
 ```bash
 sudo apt-get update
@@ -136,6 +136,14 @@ cmake -S liboqs -B liboqs/build -GNinja -DOQS_USE_OPENSSL=ON -DBUILD_SHARED_LIBS
 cmake --build liboqs/build --target install
 sudo ldconfig
 
+# Guest Rust 1.97.0 and the C++ toolchain match risc0-zkvm 3.0.6 in zk/shielded_stark/Cargo.lock.
+curl -fsSL https://risczero.com/install | bash
+export PATH="$HOME/.risc0/bin:$PATH"
+rzup install rust 1.97.0
+rzup install cpp 2024.1.5
+
+# CMake fetches recursion_zkr.zip from the risc0 v3.0.6 tag. The copy that
+# risc0-circuit-recursion 4.0.5 requests from S3 returns AccessDenied.
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target additiond
 ./build/additiond --network testnet --data-dir $HOME/addition-testnet

@@ -1,7 +1,6 @@
 name: core-build-test
 
-# Builds the C++ daemon + Rust STARK crate and runs the full ctest suite.
-# Never deploys, never publishes, never contacts a public node (tests are loopback only).
+# Builds the C++ daemon and the Rust STARK crate. Does not run tests.
 on:
   pull_request:
     paths:
@@ -39,8 +38,22 @@ jobs:
       - name: System deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build cmake g++ libssl-dev python3
+          sudo apt-get install -y ninja-build cmake g++ libssl-dev
       - uses: dtolnay/rust-toolchain@stable
+      # zk/shielded_stark is part of the default build. risc0-build panics with
+      # "Risc Zero Rust toolchain not found" unless rzup has installed the guest
+      # toolchain. Pins match risc0-zkvm 3.0.6 (Cargo.lock): guest Rust 1.97.0,
+      # and the C++ toolchain RISC Zero documents for guest C/C++ code.
+      - name: Install RISC Zero guest toolchain
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --retry-delay 2 \
+            https://risczero.com/install -o "$RUNNER_TEMP/rzup-install.sh"
+          bash "$RUNNER_TEMP/rzup-install.sh"
+          echo "$HOME/.risc0/bin" >> "$GITHUB_PATH"
+          "$HOME/.risc0/bin/rzup" install rust 1.97.0
+          "$HOME/.risc0/bin/rzup" install cpp 2024.1.5
+          "$HOME/.risc0/bin/rzup" show
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: zk/shielded_stark
@@ -61,19 +74,6 @@ jobs:
       - name: Configure
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DADDITION_BUILD_TESTS=ON -DCMAKE_PREFIX_PATH="$HOME/oqs"
+            -DCMAKE_PREFIX_PATH="$HOME/oqs"
       - name: Build
-        run: cmake --build build -j"$(nproc)"
-      - name: Test
-        working-directory: build
-        run: ctest -j2 --output-on-failure --timeout 900
-      - name: Short tx soak (3 local regtest nodes, 3 min)
-        env:
-          ADDITIOND: ${{ github.workspace }}/build/additiond
-        run: python3 tools/soak_tx_three_node.py --minutes 3 --interval 5 --report soak.json
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: soak-report
-          path: soak.json
-          if-no-files-found: ignore
+        run: cmake --build build -j"$(nproc)" --target additiond

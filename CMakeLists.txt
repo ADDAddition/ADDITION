@@ -16,9 +16,74 @@ set(ADDITION_SHIELDED_CRATE_DIR ${CMAKE_SOURCE_DIR}/zk/shielded_stark)
 set(ADDITION_SHIELDED_LIB ${ADDITION_SHIELDED_CRATE_DIR}/target/release/libaddition_shielded_ffi.a)
 if(ADDITION_BUILD_SHIELDED)
     find_program(CARGO_EXECUTABLE cargo REQUIRED)
+    # methods/build.rs calls risc0_build::embed_methods(), which panics unless
+    # `rzup install rust` has put a guest toolchain in ~/.risc0.
+    find_program(RZUP_EXECUTABLE rzup HINTS "$ENV{HOME}/.risc0/bin")
+    if(NOT RZUP_EXECUTABLE)
+        message(FATAL_ERROR [=[
+rzup was not found, so the RISC Zero shielded pool cannot be built.
+Install the guest toolchain (versions match risc0-zkvm 3.0.6), then re-run CMake:
+  curl -fsSL https://risczero.com/install | bash
+  export PATH="$HOME/.risc0/bin:$PATH"
+  rzup install rust 1.97.0
+  rzup install cpp 2024.1.5
+Or configure with -DADDITION_BUILD_SHIELDED=OFF to build without the shielded prover.]=])
+    endif()
+    execute_process(
+        COMMAND ${RZUP_EXECUTABLE} show
+        OUTPUT_VARIABLE ADDITION_RZUP_SHOW
+        ERROR_VARIABLE ADDITION_RZUP_SHOW_ERR
+        RESULT_VARIABLE ADDITION_RZUP_SHOW_RC
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+    string(REPLACE "\n" ";" ADDITION_RZUP_LINES "${ADDITION_RZUP_SHOW}")
+    if(NOT ADDITION_RZUP_SHOW_RC EQUAL 0 OR NOT "rust" IN_LIST ADDITION_RZUP_LINES)
+        message(FATAL_ERROR
+            "RISC Zero guest Rust toolchain is not installed (rzup show did not list rust).\n"
+            "  rzup install rust 1.97.0\n"
+            "  rzup install cpp 2024.1.5\n"
+            "rzup show:\n${ADDITION_RZUP_SHOW}\n${ADDITION_RZUP_SHOW_ERR}")
+    endif()
+    message(STATUS "RISC Zero toolchain:\n${ADDITION_RZUP_SHOW}")
+
+    # risc0-circuit-recursion 4.0.5 downloads this zip from an S3 URL that
+    # returns AccessDenied. The same bytes are in the risc0 v3.0.6 tag.
+    # RECURSION_SRC_PATH is the crate's own override for that download.
+    set(ADDITION_RECURSION_ZKR "${CMAKE_BINARY_DIR}/recursion_zkr.zip")
+    set(ADDITION_RECURSION_ZKR_SHA256
+        "744b999f0a35b3c86753311c7efb2a0054be21727095cf105af6ee7d3f4d8849")
+    set(ADDITION_RECURSION_ZKR_URL
+        "https://github.com/risc0/risc0/raw/v3.0.6/risc0/circuit/recursion/src/recursion_zkr.zip")
+    set(ADDITION_RECURSION_ZKR_OK FALSE)
+    if(EXISTS "${ADDITION_RECURSION_ZKR}")
+        file(SHA256 "${ADDITION_RECURSION_ZKR}" ADDITION_RECURSION_ZKR_ACTUAL)
+        if(ADDITION_RECURSION_ZKR_ACTUAL STREQUAL ADDITION_RECURSION_ZKR_SHA256)
+            set(ADDITION_RECURSION_ZKR_OK TRUE)
+        endif()
+    endif()
+    if(NOT ADDITION_RECURSION_ZKR_OK)
+        message(STATUS "Downloading RISC Zero recursion circuit")
+        file(DOWNLOAD
+            "${ADDITION_RECURSION_ZKR_URL}"
+            "${ADDITION_RECURSION_ZKR}"
+            EXPECTED_HASH "SHA256=${ADDITION_RECURSION_ZKR_SHA256}"
+            TLS_VERIFY ON
+            STATUS ADDITION_RECURSION_ZKR_STATUS)
+        list(GET ADDITION_RECURSION_ZKR_STATUS 0 ADDITION_RECURSION_ZKR_CODE)
+        if(NOT ADDITION_RECURSION_ZKR_CODE EQUAL 0)
+            message(FATAL_ERROR
+                "Failed to download recursion_zkr.zip: ${ADDITION_RECURSION_ZKR_STATUS}")
+        endif()
+    endif()
+
     add_custom_command(
         OUTPUT ${ADDITION_SHIELDED_LIB}
-        COMMAND ${CARGO_EXECUTABLE} build --release --manifest-path ${ADDITION_SHIELDED_CRATE_DIR}/Cargo.toml -p addition-shielded-ffi
+        COMMAND ${CMAKE_COMMAND} -E env
+            "RECURSION_SRC_PATH=${ADDITION_RECURSION_ZKR}"
+            ${CARGO_EXECUTABLE} build --release --locked
+            --manifest-path ${ADDITION_SHIELDED_CRATE_DIR}/Cargo.toml
+            -p addition-shielded-ffi
+        DEPENDS ${ADDITION_RECURSION_ZKR}
         WORKING_DIRECTORY ${ADDITION_SHIELDED_CRATE_DIR}
         COMMENT "Building addition-shielded-ffi (RISC Zero STARK)"
         VERBATIM
